@@ -62,6 +62,113 @@ class OrderSync extends Component
 	}
 
 	/**
+	 * Adds the units the Veeqo order lacks and returns the updated Veeqo order.
+	 *
+	 * @param array<array-key, mixed> $veeqoOrder
+	 * @return array<array-key, mixed>
+	 * @throws PermanentIntegrationException
+	 * @throws VeeqoApiException
+	 */
+	public function addMissingLineItems(Order $order, VeeqoProvider $provider, int $veeqoOrderId, array $veeqoOrder): array
+	{
+		$lineItems = [];
+		$lineKeyBySellableId = [];
+		$sellableIdsBySku = $this->sellableIdsBySku($veeqoOrder);
+		$veeqoQtyBySellableId = [];
+		$hasPartialLine = false;
+		foreach ($veeqoOrder['line_items'] ?? [] as $veeqoLineItem) {
+			$veeqoLineItem = is_array($veeqoLineItem) ? $veeqoLineItem : [];
+			$sellable = is_array($veeqoLineItem['sellable'] ?? null) ? $veeqoLineItem['sellable'] : [];
+			$sellableId = $sellable['id'] ?? null;
+			$quantity = $veeqoLineItem['quantity'] ?? null;
+			if (! is_numeric($sellableId) || ! is_numeric($quantity)) {
+				$hasPartialLine = true;
+				continue;
+			}
+
+			$veeqoQtyBySellableId[(int) $sellableId] = ($veeqoQtyBySellableId[(int) $sellableId] ?? 0) + (int) $quantity;
+
+			$lineId = $veeqoLineItem['id'] ?? null;
+			$pricePerUnit = $veeqoLineItem['price_per_unit'] ?? null;
+			if (! is_numeric($lineId) || ! is_numeric($pricePerUnit)) {
+				$hasPartialLine = true;
+				continue;
+			}
+
+			$lineKeyBySellableId[(int) $sellableId] = count($lineItems);
+			$lineItems[] = [
+				'id' => (int) $lineId,
+				'sellable_id' => (int) $sellableId,
+				'quantity' => (int) $quantity,
+				'price_per_unit' => (string) $pricePerUnit,
+			];
+		}
+
+		$closedOrderMessageKey = match ($veeqoOrder['status'] ?? null) {
+			'shipped' => 'error.push.orderShipped',
+			'cancelled' => 'error.push.orderCancelled',
+			default => null,
+		};
+		$currencyCode = (string) $order->currency;
+		$craftQtyBySellableId = [];
+		$pricePerUnitBySellableId = [];
+		foreach (ShippedLineItems::forOrder($order) as $lineItem) {
+			$sellableId = $this->existingSellableId($lineItem, $sellableIdsBySku);
+			// Refuse before syncing a product, since a closed order can't take the item
+			if ($sellableId === null && $closedOrderMessageKey !== null) {
+				throw new PermanentIntegrationException(Craft::t(Plugin::HANDLE, $closedOrderMessageKey));
+			}
+
+			$sellableId ??= $lineItem->purchasableId === null
+				? $this->resolveCustomSellableId($lineItem, $provider)
+				: $this->resolvePurchasableSellableId($lineItem, $provider);
+			$craftQtyBySellableId[$sellableId] = ($craftQtyBySellableId[$sellableId] ?? 0) + $lineItem->qty;
+			$pricePerUnitBySellableId[$sellableId] ??= VeeqoPrice::decimal((float) $lineItem->salePrice, $currencyCode);
+		}
+
+		$hasShortfall = false;
+		foreach ($craftQtyBySellableId as $sellableId => $craftQty) {
+			$shortfall = $craftQty - ($veeqoQtyBySellableId[$sellableId] ?? 0);
+			if ($shortfall <= 0) {
+				continue;
+			}
+
+			$hasShortfall = true;
+			// Raise the sellable's last line, since Veeqo applies only that line's quantity
+			$lineKey = $lineKeyBySellableId[$sellableId] ?? null;
+			if ($lineKey !== null) {
+				$lineItems[$lineKey]['quantity'] += $shortfall;
+				continue;
+			}
+
+			$lineItems[] = [
+				'sellable_id' => $sellableId,
+				'quantity' => $shortfall,
+				'price_per_unit' => $pricePerUnitBySellableId[$sellableId],
+			];
+		}
+
+		if (! $hasShortfall) {
+			return $veeqoOrder;
+		}
+
+		if ($closedOrderMessageKey !== null) {
+			throw new PermanentIntegrationException(Craft::t(Plugin::HANDLE, $closedOrderMessageKey));
+		}
+
+		// Refuse the update, since the PUT would delete a line this code can't resend in full
+		if ($hasPartialLine) {
+			throw new PermanentIntegrationException(Craft::t(Plugin::HANDLE, 'error.push.unreadableLineItem'));
+		}
+
+		return $provider->getClient()->put("/orders/{$veeqoOrderId}", [
+			'order' => [
+				'line_items_attributes' => $lineItems,
+			],
+		]);
+	}
+
+	/**
 	 * Queues a note on the order's Veeqo order flagging a Craft-side cancellation. Veeqo cannot cancel
 	 * an order via API, so the note prompts a warehouse user to do it. No-op when the order was never
 	 * pushed; the job resolves the Veeqo order by its number off the synchronous path.
@@ -120,6 +227,47 @@ class OrderSync extends Component
 
 		$orderPush->veeqoOrderId = $veeqoOrderId;
 		$orderPush->save(false);
+	}
+
+	/**
+	 * Veeqo sellable ids per SKU on the Veeqo order.
+	 *
+	 * @param array<array-key, mixed> $veeqoOrder
+	 * @return array<string, list<int>>
+	 */
+	public function sellableIdsBySku(array $veeqoOrder): array
+	{
+		$sellableIdsBySku = [];
+		foreach ($veeqoOrder['line_items'] ?? [] as $veeqoLineItem) {
+			$sellable = is_array($veeqoLineItem) && is_array($veeqoLineItem['sellable'] ?? null) ? $veeqoLineItem['sellable'] : [];
+			$sku = (string) ($sellable['sku_code'] ?? '');
+			if ($sku !== '' && is_numeric($sellable['id'] ?? null)) {
+				$sellableIdsBySku[$sku][] = (int) $sellable['id'];
+			}
+		}
+
+		return $sellableIdsBySku;
+	}
+
+	/**
+	 * Veeqo sellable id for a line item, or null before one is created.
+	 *
+	 * @param array<string, list<int>> $sellableIdsBySku
+	 */
+	public function existingSellableId(LineItem $lineItem, array $sellableIdsBySku): ?int
+	{
+		$skuSellableIds = $sellableIdsBySku[ProductSync::customSku($lineItem)] ?? [];
+		$mappedSellableId = $lineItem->purchasableId === null
+			? null
+			: Plugin::instance()->getSellableMappings()->findByPurchasableId($lineItem->purchasableId)?->veeqoSellableId;
+
+		// Prefer the mapping while the Veeqo order holds it, since two Veeqo products can share a SKU
+		if ($mappedSellableId !== null && in_array($mappedSellableId, $skuSellableIds, true)) {
+			return $mappedSellableId;
+		}
+
+		// Fall back to the SKU before the mapping, since a mapping can change after the push
+		return $skuSellableIds[0] ?? $mappedSellableId;
 	}
 
 	/**

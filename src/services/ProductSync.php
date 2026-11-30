@@ -152,6 +152,16 @@ class ProductSync extends Component
 	}
 
 	/**
+	 * Veeqo SKU for a custom line item.
+	 */
+	public static function customSku(LineItem $lineItem): string
+	{
+		$sku = trim($lineItem->getSku());
+
+		return $sku === '' ? self::CUSTOM_SKU_PREFIX . $lineItem->id : $sku;
+	}
+
+	/**
 	 * Create a standalone Veeqo product for one line item and return the sellable it carries, or
 	 * null when the create response holds no matching sellable. Keys on the line item's own SKU,
 	 * falling back to a synthetic id so the sellable is stable per line item.
@@ -162,10 +172,7 @@ class ProductSync extends Component
 	 */
 	public function syncLineItemAsOwnProduct(LineItem $lineItem, VeeqoProvider $provider): ?array
 	{
-		$sku = trim($lineItem->getSku());
-		if ($sku === '') {
-			$sku = self::CUSTOM_SKU_PREFIX . $lineItem->id;
-		}
+		$sku = self::customSku($lineItem);
 
 		// Veeqo accepts duplicate SKUs, so every order carrying the same custom item would otherwise
 		// add another product for it.

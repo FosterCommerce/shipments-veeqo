@@ -114,6 +114,21 @@ class VeeqoProvider extends Provider
 		);
 	}
 
+	public function hasBeenPushed(Order $order): bool
+	{
+		$integration = $this->getSourceIntegration();
+		if (! $integration instanceof Integration) {
+			return false;
+		}
+
+		return OrderPush::find()
+			->where([
+				'orderId' => $order->id,
+				'integrationId' => $integration->id,
+			])
+			->exists();
+	}
+
 	protected function fetchConnection(): bool
 	{
 		$this->getClient()->testConnection();
@@ -128,20 +143,5 @@ class VeeqoProvider extends Provider
 		return array_merge(parent::defineRules(), [
 			[['apiKey', 'orderIdPrefix', 'channelId'], 'string'],
 		]);
-	}
-
-	private function hasBeenPushed(Order $order): bool
-	{
-		$integration = $this->getSourceIntegration();
-		if (! $integration instanceof Integration) {
-			return false;
-		}
-
-		return OrderPush::find()
-			->where([
-				'orderId' => $order->id,
-				'integrationId' => $integration->id,
-			])
-			->exists();
 	}
 }

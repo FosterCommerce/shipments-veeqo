@@ -31,7 +31,6 @@ use fostercommerce\shipments\veeqo\jobs\PushAllocationsJob;
 use fostercommerce\shipments\veeqo\jobs\SyncProductJob;
 use fostercommerce\shipments\veeqo\models\Settings;
 use fostercommerce\shipments\veeqo\providers\VeeqoProvider;
-use fostercommerce\shipments\veeqo\records\OrderPush;
 use fostercommerce\shipments\veeqo\services\AllocationSync;
 use fostercommerce\shipments\veeqo\services\CustomerResolver;
 use fostercommerce\shipments\veeqo\services\OrderSync;
@@ -272,32 +271,13 @@ class Plugin extends \craft\base\Plugin
 			return;
 		}
 
-		$shipmentId = $event->shipment->id;
+		// Skip shipments the poll creates from Veeqo's own allocations
 		$provider = $this->getVeeqoProvider();
-		if ($shipmentId === null || ! $provider instanceof VeeqoProvider) {
+		if ($this->getShipmentPoller()->isMirroring || ! $provider instanceof VeeqoProvider) {
 			return;
 		}
 
-		/** @var ShipmentsPlugin $shipmentsPlugin */
-		$shipmentsPlugin = ShipmentsPlugin::getInstance();
-		$integration = $shipmentsPlugin->integrations->getIntegrationByHandle((string) $provider->handle);
-		if (! $integration instanceof Integration || $integration->id === null) {
-			return;
-		}
-
-		// The order already has its Veeqo order, so this shipment splits it rather than starting it.
-		if (OrderPush::find()->where([
-			'orderId' => $event->shipment->orderId,
-			'integrationId' => $integration->id,
-		])->exists()) {
-			$this->queueAllocationPush((int) $event->shipment->orderId);
-			return;
-		}
-
-		Craft::$app->getQueue()->push(new PushShipmentJob([
-			'shipmentId' => $shipmentId,
-			'integrationId' => $integration->id,
-		]));
+		$this->queueShipmentPush($event->shipment, $provider);
 	}
 
 	/**
@@ -305,26 +285,23 @@ class Plugin extends \craft\base\Plugin
 	 */
 	private function pushAllocationsOnLineItemsChanged(ShipmentLineItemsChangedEvent $event): void
 	{
-		$this->queueAllocationPush((int) $event->order->id);
+		// Skip the poll's own writes, and orders not yet pushed to Veeqo
+		$provider = $this->getVeeqoProvider();
+		if ($this->getShipmentPoller()->isMirroring || ! $provider instanceof VeeqoProvider || ! $provider->hasBeenPushed($event->order)) {
+			return;
+		}
+
+		$this->queueShipmentPush($event->shipment, $provider);
 	}
 
 	/**
-	 * Queues the order's split for Veeqo, unless the poll wrote it and would push it straight back out.
-	 *
-	 * @throws Throwable
+	 * Push through the shipment job, so a Veeqo refusal is recorded on the shipment.
 	 */
-	private function queueAllocationPush(int $orderId): void
+	private function queueShipmentPush(Shipment $shipment, VeeqoProvider $provider): void
 	{
-		if ($this->getShipmentPoller()->isMirroring) {
-			return;
-		}
-
-		if (! $this->getVeeqoProvider() instanceof VeeqoProvider) {
-			return;
-		}
-
-		Craft::$app->getQueue()->push(new PushAllocationsJob([
-			'orderId' => $orderId,
+		Craft::$app->getQueue()->push(new PushShipmentJob([
+			'shipmentId' => $shipment->id,
+			'integrationId' => $provider->getSourceIntegration()?->id,
 		]));
 	}
 
@@ -351,7 +328,10 @@ class Plugin extends \craft\base\Plugin
 
 		// Shipments still standing mean the order was re-split, not called off.
 		if ($shipmentsPlugin->shipments->findByOrderId((int) $order->id) !== []) {
-			$this->queueAllocationPush((int) $order->id);
+			Craft::$app->getQueue()->push(new PushAllocationsJob([
+				'orderId' => $order->id,
+			]));
+
 			return;
 		}
 

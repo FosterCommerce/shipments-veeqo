@@ -14,8 +14,6 @@ use RuntimeException;
 
 /**
  * Pushes one Craft order's shipment split onto its Veeqo order's allocations.
- *
- * Queued because the line-item change that triggers it fires inside the Craft write transaction.
  */
 class PushAllocationsJob extends BaseJob
 {

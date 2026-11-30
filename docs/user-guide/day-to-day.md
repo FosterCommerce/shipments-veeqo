@@ -14,6 +14,16 @@ The order arrives in Veeqo already marked as paid, so it lands ready to pick rat
 
 The plugin sends only the line items a shipment can hold. It leaves out a line item that doesn't require shipping in Commerce, including a custom line item not marked shippable, and a line item whose product type or status is in the Shipments plugin's **Product types to ignore** or **Line item statuses to ignore**.
 
+### Adding items after the order is in Veeqo
+
+After you add a line item or raise a quantity on an order that's already in Veeqo, put the new units on a shipment. To keep them in the same parcel, raise their quantity on an existing shipment's **Line items** tab, which lists the order's unallocated line items. To send them as a separate parcel, stage a new shipment from the order's Shipments tab. The plugin adds the units to the Veeqo order and updates its parcels. The plugin sends a change on the **Line items** tab when you save it. A new shipment is sent when it reaches **Auto-push to Veeqo at status**, or when you press **Push to Veeqo**.
+
+The plugin doesn't add items to an order Veeqo has shipped or cancelled. The shipment shows "Veeqo has shipped this order." or "This order is cancelled in Veeqo." Create a new order in Veeqo for the added items.
+
+Craft's quantities decide what the Veeqo order holds. If you remove an item or lower a quantity in Veeqo but not in Craft, the plugin adds it back the next time a shipment on the order changes in Craft.
+
+Once a shipment on the order has a status that locks orders, the Shipments plugin refuses changes to the order's line items.
+
 ## How tracking comes back
 
 Veeqo decides how to ship the order. It may fill it from one warehouse in one parcel, or split it across warehouses, or ship part now and the rest when stock arrives. Each parcel Veeqo plans is called an allocation.
@@ -29,7 +39,7 @@ Nothing appears instantly. Updates arrive the next time the scheduled job runs, 
 
 ### Changing the split from Craft
 
-You can also change the split from the order's Shipments tab. Move line items between shipments, change a quantity, add a shipment, or delete one, and Veeqo's parcels are updated to match within a minute or so.
+You can also change the split from the order's Shipments tab. Move line items between shipments, change a quantity, add a shipment, or delete one. Veeqo's parcels update within a minute or so. A new shipment is sent when it reaches **Auto-push to Veeqo at status**, or with the next change on the order.
 
 Whichever side changed the split last is the one that stands. A poll leaves your Craft edits alone until they have reached Veeqo, and once they have, later changes made in Veeqo come back to Craft as usual.
 
@@ -83,6 +93,8 @@ A failed push leaves its reason on the shipment, in the sidebar under **Integrat
 | This order has no line items to send | Check that at least one line item requires shipping and isn't excluded by the Shipments plugin's **Product types to ignore** or **Line item statuses to ignore** |
 | An item couldn't be synced to Veeqo, check that its variant has a SKU | Give the product variant a SKU in Craft, then push again |
 | Another push for this order is already running | Wait a moment and try again |
+| Veeqo has shipped this order, or This order is cancelled in Veeqo | Create a new order in Veeqo for the added items |
+| A line item on the Veeqo order is missing its ID, product, quantity, or price | Add the items in Veeqo |
 
 Anything else, including a message quoting a Veeqo error, is worth passing to a developer along with the order number.
 

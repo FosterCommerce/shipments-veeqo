@@ -30,6 +30,9 @@ return [
 	'job.syncProduct' => 'Syncing product {id} to Veeqo',
 
 	// Push failures, shown on the shipment's Details tab in the control panel
+	'error.push.orderShipped' => 'Veeqo has shipped this order. Create a new order in Veeqo for the added items.',
+	'error.push.orderCancelled' => 'This order is cancelled in Veeqo. Create a new order in Veeqo for the added items.',
+	'error.push.unreadableLineItem' => 'The plugin didn’t send the added items, because a line item on the Veeqo order is missing its ID, product, quantity, or price. Add the items in Veeqo.',
 	'error.push.inProgress' => 'Another push for this order is already running. Try again in a moment.',
 	'error.push.noChannelId' => 'No Veeqo channel ID is set on the integration. Add one under Shipments → Settings → Integrations.',
 	'error.push.noIntegration' => 'The Veeqo integration hasn’t been saved yet. Save it under Shipments → Settings → Integrations, then push again.',

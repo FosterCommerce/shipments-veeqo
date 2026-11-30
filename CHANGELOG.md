@@ -17,6 +17,10 @@
 
 ### Fixed
 
+- Fixed a bug where units added to an order after the plugin sent it to Veeqo weren't added to the Veeqo order.
+- Fixed a bug where putting units added to an order on an existing shipment removed that shipment's Veeqo allocation.
+- Fixed an issue where an automatic push for an order already in Veeqo didn't show its failure reason on the shipment.
+- Fixed a bug where a custom line item with its own SKU was left out of its Veeqo parcel.
 - Fixed a bug where a Veeqo allocation with a line item Craft doesn't ship, such as one the Shipments plugin ignores or one given zero units, failed to sync to Craft.
 - Fixed a bug where splitting or editing an order's shipments in Craft never reached Veeqo.
 - Fixed a bug where editing a shipment's line items in Craft stopped that order receiving tracking and shipped status from Veeqo.

@@ -75,6 +75,8 @@ class AllocationSync extends Component
 
 		try {
 			$veeqoOrder = $client->get("/orders/{$veeqoOrderId}");
+			// Add the missing units first, since an allocation can only claim units on the Veeqo order
+			$veeqoOrder = Plugin::instance()->getOrderSync()->addMissingLineItems($order, $provider, $veeqoOrderId, $veeqoOrder);
 
 			$existingAllocations = $this->readAllocations($veeqoOrder);
 			$sellableIdByLineItemId = $this->resolveSellableIds($order, $veeqoOrder);
@@ -201,37 +203,19 @@ class AllocationSync extends Component
 	/**
 	 * Veeqo sellable id per Craft line item.
 	 *
-	 * Custom line items have no mapping row, so their one-off sellable is read back off the Veeqo order.
-	 *
 	 * @param array<array-key, mixed> $veeqoOrder
 	 * @return array<int, int> lineItemId => sellableId
 	 */
 	private function resolveSellableIds(Order $order, array $veeqoOrder): array
 	{
-		// One variant can be several line items when their options differ
-		$lineItemIdsByPurchasableId = [];
-		$lineItemIdByCustomSku = [];
-		foreach ($order->getLineItems() as $lineItem) {
-			if ($lineItem->purchasableId === null) {
-				$lineItemIdByCustomSku[ProductSync::CUSTOM_SKU_PREFIX . $lineItem->id] = (int) $lineItem->id;
-			} else {
-				$lineItemIdsByPurchasableId[(int) $lineItem->purchasableId][] = (int) $lineItem->id;
-			}
-		}
+		$orderSync = Plugin::instance()->getOrderSync();
+		$sellableIdsBySku = $orderSync->sellableIdsBySku($veeqoOrder);
 
 		$sellableIdByLineItemId = [];
-		$mappings = Plugin::instance()->getSellableMappings()->getSellableIdsByPurchasableId(array_keys($lineItemIdsByPurchasableId));
-		foreach ($mappings as $purchasableId => $sellableId) {
-			foreach ($lineItemIdsByPurchasableId[$purchasableId] as $lineItemId) {
-				$sellableIdByLineItemId[$lineItemId] = $sellableId;
-			}
-		}
-
-		foreach ($veeqoOrder['line_items'] ?? [] as $veeqoLineItem) {
-			$sellable = is_array($veeqoLineItem) && is_array($veeqoLineItem['sellable'] ?? null) ? $veeqoLineItem['sellable'] : [];
-			$lineItemId = $lineItemIdByCustomSku[(string) ($sellable['sku_code'] ?? '')] ?? null;
-			if ($lineItemId !== null && is_numeric($sellable['id'] ?? null)) {
-				$sellableIdByLineItemId[$lineItemId] = (int) $sellable['id'];
+		foreach ($order->getLineItems() as $lineItem) {
+			$sellableId = $orderSync->existingSellableId($lineItem, $sellableIdsBySku);
+			if ($sellableId !== null) {
+				$sellableIdByLineItemId[(int) $lineItem->id] = $sellableId;
 			}
 		}
 
