@@ -11,9 +11,13 @@ use craft\db\Query;
 use craft\db\Table as CraftTable;
 use fostercommerce\shipments\db\Table as ShipmentsTable;
 use fostercommerce\shipments\elements\Shipment;
+use fostercommerce\shipments\enums\DeliveryDocumentType;
 use fostercommerce\shipments\enums\Status;
 use fostercommerce\shipments\errors\IntegrationException;
+use fostercommerce\shipments\errors\OrderLockedException;
 use fostercommerce\shipments\errors\PermanentIntegrationException;
+use fostercommerce\shipments\models\DeliveryDocument;
+use fostercommerce\shipments\models\DeliveryResult;
 use fostercommerce\shipments\models\Integration;
 use fostercommerce\shipments\models\ShipmentUpdatePayload;
 use fostercommerce\shipments\Plugin as ShipmentsPlugin;
@@ -23,6 +27,9 @@ use fostercommerce\shipments\veeqo\helpers\ShippedLineItems;
 use fostercommerce\shipments\veeqo\helpers\VeeqoReference;
 use fostercommerce\shipments\veeqo\Plugin;
 use fostercommerce\shipments\veeqo\providers\VeeqoProvider;
+use Money\Currencies\ISOCurrencies;
+use Money\Currency;
+use Money\Parser\DecimalMoneyParser;
 use Throwable;
 use yii\base\Component;
 
@@ -68,6 +75,9 @@ class ShipmentPoller extends Component
 		// An order can ship or be cancelled any length of time after it was raised, so the set to poll
 		// is whatever Craft still counts as unfinished rather than a window over Veeqo's dates.
 		foreach (array_chunk($this->openVeeqoOrderIds((int) $integration->id), self::PAGE_SIZE) as $veeqoOrderIds) {
+			// Read before the fetch, so an order a push changed after Veeqo answered is skipped
+			$syncedVersionByVeeqoOrderId = $this->syncedVersionsFor($veeqoOrderIds, (int) $integration->id);
+
 			try {
 				// Fetching by id returns cancelled orders, which an unfiltered list leaves out.
 				$veeqoOrders = $client->get('/orders', [
@@ -83,7 +93,7 @@ class ShipmentPoller extends Component
 			try {
 				foreach ($veeqoOrders as $veeqoOrder) {
 					if (is_array($veeqoOrder)) {
-						$this->reconcileOrder($veeqoOrder, $provider, $integration);
+						$this->reconcileOrder($veeqoOrder, $syncedVersionByVeeqoOrderId[$this->intField($veeqoOrder, 'id')], $provider, $integration);
 					}
 				}
 			} finally {
@@ -128,7 +138,7 @@ class ShipmentPoller extends Component
 	/**
 	 * @param array<array-key, mixed> $veeqoOrder
 	 */
-	private function reconcileOrder(array $veeqoOrder, VeeqoProvider $provider, Integration $integration): void
+	private function reconcileOrder(array $veeqoOrder, int $syncedVersionAtFetch, VeeqoProvider $provider, Integration $integration): void
 	{
 		$order = $this->resolveCraftOrder($veeqoOrder, $provider);
 		if (! $order instanceof Order || $order->id === null) {
@@ -149,13 +159,33 @@ class ShipmentPoller extends Component
 			return;
 		}
 
+		// Read, decide and write under the order's lock, so a staff edit can't save between the read and the write
+		try {
+			$this->shipments()->shipments->withOrderLock($order->id, fn () => $this->reconcileSplit($order, $order->id, $veeqoOrder, $allocations, $syncedVersionAtFetch, $veeqoStatus, $provider, $integration));
+		} catch (OrderLockedException) {
+			Craft::info("Order {$order->reference} is being edited in Craft; its Veeqo split is checked on the next poll.", Plugin::HANDLE);
+		}
+	}
+
+	/**
+	 * @param array<mixed> $veeqoOrder
+	 * @param array<mixed> $allocations
+	 */
+	private function reconcileSplit(Order $order, int $orderId, array $veeqoOrder, array $allocations, int $syncedVersionAtFetch, string $veeqoStatus, VeeqoProvider $provider, Integration $integration): void
+	{
 		$veeqoOrderId = $this->intField($veeqoOrder, 'id');
 		$integrationId = (int) $integration->id;
 		$handle = (string) $provider->handle;
 
+		$splitVersions = $this->splitVersionsFor($orderId, $integrationId);
+		// A push ran after Veeqo answered, so this copy of Veeqo's split is out of date
+		if ($splitVersions['synced'] !== $syncedVersionAtFetch) {
+			return;
+		}
+
 		// Index the order's current shipments by their allocation id; ones with no allocation ref yet
 		// (a fresh push, before its first reconcile) are adoptable by the next allocation.
-		$shipments = $this->shipments()->shipments->findByOrderId($order->id);
+		$shipments = $this->shipments()->shipments->findByOrderId($orderId);
 		$allocationIdByShipmentId = $this->allocationIdsForShipments($shipments, $integrationId);
 
 		$shipmentByAllocationId = [];
@@ -178,7 +208,8 @@ class ShipmentPoller extends Component
 		)));
 		$heldQtysByAllocationId = $this->heldQtysByAllocationId($shipmentByAllocationId);
 		$unassignedQtyByLineItemId = $this->shipments()->shipmentLineItems->shippableUnitsFor($order);
-		$craftSplitIsNewer = $this->craftSplitIsNewer($order->id, $integrationId);
+		// Craft has changes Veeqo hasn't received
+		$craftSplitIsNewer = $splitVersions['craft'] > $splitVersions['synced'];
 
 		$seenAllocationIds = [];
 		foreach ($allocations as $allocation) {
@@ -222,36 +253,48 @@ class ShipmentPoller extends Component
 	}
 
 	/**
-	 * Whether Craft's shipments have been edited since the last successful allocation push, meaning
-	 * Veeqo's allocations are the stale side and a queued push is about to correct them.
+	 * @param list<int> $veeqoOrderIds
+	 * @return array<int, int> veeqoOrderId => syncedSplitVersion
 	 */
-	private function craftSplitIsNewer(int $orderId, int $integrationId): bool
+	private function syncedVersionsFor(array $veeqoOrderIds, int $integrationId): array
 	{
-		$dateAllocationsSynced = (new Query())
-			->select(['dateAllocationsSynced'])
+		/** @var list<array{veeqoOrderId: int|string, syncedSplitVersion: int|string}> $rows */
+		$rows = (new Query())
+			->select(['veeqoOrderId', 'syncedSplitVersion'])
+			->from(Table::ORDER_PUSHES)
+			->where([
+				'veeqoOrderId' => $veeqoOrderIds,
+				'integrationId' => $integrationId,
+			])
+			->all();
+
+		$syncedVersions = [];
+		foreach ($rows as $row) {
+			$syncedVersions[(int) $row['veeqoOrderId']] = (int) $row['syncedSplitVersion'];
+		}
+
+		return $syncedVersions;
+	}
+
+	/**
+	 * @return array{craft: int, synced: int}
+	 */
+	private function splitVersionsFor(int $orderId, int $integrationId): array
+	{
+		/** @var array{craftSplitVersion: int|string, syncedSplitVersion: int|string} $row */
+		$row = (new Query())
+			->select(['craftSplitVersion', 'syncedSplitVersion'])
 			->from(Table::ORDER_PUSHES)
 			->where([
 				'orderId' => $orderId,
 				'integrationId' => $integrationId,
 			])
-			->scalar();
+			->one();
 
-		if (! is_string($dateAllocationsSynced)) {
-			return false;
-		}
-
-		return (new Query())
-			->from([
-				'lineItems' => ShipmentsTable::SHIPMENT_LINE_ITEMS,
-			])
-			->innerJoin([
-				'shipments' => ShipmentsTable::SHIPMENTS,
-			], '[[shipments.id]] = [[lineItems.shipmentId]]')
-			->where([
-				'shipments.orderId' => $orderId,
-			])
-			->andWhere(['>', 'lineItems.dateUpdated', $dateAllocationsSynced])
-			->exists();
+		return [
+			'craft' => (int) $row['craftSplitVersion'],
+			'synced' => (int) $row['syncedSplitVersion'],
+		];
 	}
 
 	private function cancelOpenShipments(Order $order, Integration $integration): void
@@ -426,7 +469,81 @@ class ShipmentPoller extends Component
 			$this->shipments()->shipments->applyUpdate($shipment, $payload, null, $integration, $externalCode);
 		} catch (Throwable $throwable) {
 			Craft::error("Failed to apply Veeqo update for shipment {$shipment->id}: " . $throwable->getMessage(), Plugin::HANDLE);
+			return;
 		}
+
+		// After the tracking, so the shipment page shows Veeqo's parcel like a booked label
+		$veeqoShipment = $allocation['shipment'] ?? null;
+		if ($tracking !== null && is_array($veeqoShipment)) {
+			$this->recordParcel($shipment, $allocation, $veeqoShipment, $tracking, $integration);
+		}
+	}
+
+	/**
+	 * @param array<array-key, mixed> $allocation
+	 * @param array<array-key, mixed> $veeqoShipment
+	 * @param array{trackingNumber: string, trackingUrl: ?string, carrier: ?string, service: ?string} $tracking
+	 */
+	private function recordParcel(Shipment $shipment, array $allocation, array $veeqoShipment, array $tracking, Integration $integration): void
+	{
+		$result = new DeliveryResult();
+		$result->externalId = (string) $this->intField($veeqoShipment, 'id');
+		$result->carrier = $tracking['carrier'] ?? '';
+		$result->service = $tracking['service'] ?? '';
+		$result->trackingNumber = $tracking['trackingNumber'];
+		$result->trackingUrl = $tracking['trackingUrl'];
+		$result->metadata = [
+			'response' => $veeqoShipment,
+			'shippedAt' => $this->stringField($veeqoShipment, 'created_at'),
+			'allocationId' => $this->intField($allocation, 'id'),
+		];
+
+		// Veeqo reports a shipment's weight in ounces, with no unit on the field
+		if (is_numeric($veeqoShipment['weight'] ?? null)) {
+			$result->metadata['parcelWeight'] = (float) $veeqoShipment['weight'];
+			$result->metadata['parcelWeightUnit'] = 'oz';
+		}
+
+		$labelCharges = $veeqoShipment['outbound_label_charges'] ?? null;
+		if (is_array($labelCharges) && is_numeric($labelCharges['value'] ?? null) && is_string($labelCharges['unit'] ?? null) && strlen($labelCharges['unit']) === 3) {
+			$result->cost = (new DecimalMoneyParser(new ISOCurrencies()))->parse((string) $labelCharges['value'], new Currency(strtoupper($labelCharges['unit'])));
+		}
+
+		$labelUrl = $this->stringField($veeqoShipment, 'label_url');
+		if ($labelUrl !== '') {
+			$label = $this->downloadLabel($labelUrl, $tracking['trackingNumber']);
+			if ($label instanceof DeliveryDocument) {
+				$result->documents = [$label];
+			}
+		}
+
+		try {
+			$this->shipments()->deliveries->recordReported($shipment, $integration, $result);
+		} catch (Throwable $throwable) {
+			Craft::error("Failed to record Veeqo parcel for shipment {$shipment->id}: " . $throwable->getMessage(), Plugin::HANDLE);
+		}
+	}
+
+	private function downloadLabel(string $labelUrl, string $trackingNumber): ?DeliveryDocument
+	{
+		try {
+			$response = Craft::createGuzzleClient()->get($labelUrl);
+		} catch (Throwable $throwable) {
+			// The parcel still records; only its label file is missing
+			Craft::warning("Couldn't download the Veeqo label at {$labelUrl}: " . $throwable->getMessage(), Plugin::HANDLE);
+			return null;
+		}
+
+		$contentType = trim(explode(';', (string) $response->getHeaderLine('Content-Type'))[0]);
+		$mimeType = $contentType === '' ? 'application/pdf' : $contentType;
+		$document = new DeliveryDocument();
+		$document->filename = 'label.' . ($mimeType === 'application/pdf' ? 'pdf' : 'zpl');
+		$document->mimeType = $mimeType;
+		$document->contents = (string) $response->getBody();
+		$document->trackingNumber = $trackingNumber;
+		$document->type = DeliveryDocumentType::LABEL;
+
+		return $document;
 	}
 
 	/**

@@ -52,7 +52,7 @@ class Plugin extends \craft\base\Plugin
 
 	public bool $hasCpSettings = true;
 
-	public string $schemaVersion = '1.2.0';
+	public string $schemaVersion = '1.3.0';
 
 	public function init(): void
 	{
@@ -110,6 +110,18 @@ class Plugin extends \craft\base\Plugin
 			Shipment::class,
 			Shipment::EVENT_AFTER_DELETE,
 			$this->noteShipmentDeleted(...),
+		);
+
+		Event::on(
+			Shipment::class,
+			Shipment::EVENT_AFTER_RESTORE,
+			$this->pushAllocationsOnShipmentRestored(...),
+		);
+
+		Event::on(
+			Shipment::class,
+			Shipment::EVENT_AFTER_SAVE,
+			$this->noteShipmentCreated(...),
 		);
 
 		Event::on(
@@ -291,7 +303,43 @@ class Plugin extends \craft\base\Plugin
 			return;
 		}
 
+		$this->getAllocationSync()->noteCraftSplitChanged((int) $event->order->id, $provider);
 		$this->queueShipmentPush($event->shipment, $provider);
+	}
+
+	/**
+	 * Counts a shipment staff create on an order Veeqo has, so the poll doesn't adopt it into an allocation before its own push.
+	 */
+	private function noteShipmentCreated(ModelEvent $event): void
+	{
+		$shipment = $event->sender;
+		$provider = $this->getVeeqoProvider();
+		if (! $event->isNew || $this->getShipmentPoller()->isMirroring || ! $shipment instanceof Shipment || ! $provider instanceof VeeqoProvider) {
+			return;
+		}
+
+		$order = $shipment->getOrder();
+		if ($order instanceof Order && $provider->hasBeenPushed($order)) {
+			$this->getAllocationSync()->noteCraftSplitChanged((int) $order->id, $provider);
+		}
+	}
+
+	/**
+	 * Sends a restored shipment's units back to Veeqo, since the poll otherwise trashes it again as a shipment without an allocation.
+	 */
+	private function pushAllocationsOnShipmentRestored(Event $event): void
+	{
+		$shipment = $event->sender;
+		$provider = $this->getVeeqoProvider();
+		$order = $shipment instanceof Shipment ? $shipment->getOrder() : null;
+		if (! $order instanceof Order || ! $provider instanceof VeeqoProvider || ! $provider->hasBeenPushed($order)) {
+			return;
+		}
+
+		$this->getAllocationSync()->noteCraftSplitChanged((int) $order->id, $provider);
+		Craft::$app->getQueue()->push(new PushAllocationsJob([
+			'orderId' => $order->id,
+		]));
 	}
 
 	/**
@@ -328,6 +376,11 @@ class Plugin extends \craft\base\Plugin
 
 		// Shipments still standing mean the order was re-split, not called off.
 		if ($shipmentsPlugin->shipments->findByOrderId((int) $order->id) !== []) {
+			$provider = $this->getVeeqoProvider();
+			if ($provider instanceof VeeqoProvider) {
+				$this->getAllocationSync()->noteCraftSplitChanged((int) $order->id, $provider);
+			}
+
 			Craft::$app->getQueue()->push(new PushAllocationsJob([
 				'orderId' => $order->id,
 			]));

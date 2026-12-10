@@ -6,6 +6,7 @@ namespace fostercommerce\shipments\veeqo\services;
 
 use Craft;
 use craft\commerce\elements\Order;
+use craft\db\Query;
 use craft\helpers\Db;
 use DateTime;
 use fostercommerce\shipments\elements\Shipment;
@@ -14,12 +15,14 @@ use fostercommerce\shipments\errors\IntegrationException;
 use fostercommerce\shipments\errors\PermanentIntegrationException;
 use fostercommerce\shipments\models\Integration;
 use fostercommerce\shipments\Plugin as ShipmentsPlugin;
+use fostercommerce\shipments\veeqo\db\Table;
 use fostercommerce\shipments\veeqo\errors\VeeqoApiException;
 use fostercommerce\shipments\veeqo\helpers\VeeqoReference;
 use fostercommerce\shipments\veeqo\Plugin;
 use fostercommerce\shipments\veeqo\providers\VeeqoProvider;
 use fostercommerce\shipments\veeqo\records\OrderPush;
 use yii\base\Component;
+use yii\db\Expression;
 
 /**
  * Veeqo allocation push service.
@@ -27,10 +30,30 @@ use yii\base\Component;
 class AllocationSync extends Component
 {
 	/**
+	 * Counts a staff change to the order's split, so the poll keeps Craft's split until a push sends it to Veeqo.
+	 *
+	 * Until a push records this version, the poll only applies tracking to the order.
+	 */
+	public function noteCraftSplitChanged(int $orderId, VeeqoProvider $provider): void
+	{
+		$integrationId = $provider->getSourceIntegration()?->id;
+		if ($integrationId === null) {
+			return;
+		}
+
+		Db::update(Table::ORDER_PUSHES, [
+			'craftSplitVersion' => new Expression('[[craftSplitVersion]] + 1'),
+		], [
+			'orderId' => $orderId,
+			'integrationId' => $integrationId,
+		], updateTimestamp: false);
+	}
+
+	/**
 	 * Reshape a Veeqo order's allocations to match the order's Craft shipments.
 	 *
-	 * Stamps `dateAllocationsSynced`, which {@see ShipmentPoller} reads to tell whether Craft or
-	 * Veeqo wrote the split more recently.
+	 * Records the `craftSplitVersion` it sent as `syncedSplitVersion`, which {@see ShipmentPoller}
+	 * compares to tell whether Craft has changes Veeqo hasn't received.
 	 *
 	 * @throws IntegrationException
 	 * @throws PermanentIntegrationException
@@ -81,6 +104,14 @@ class AllocationSync extends Component
 			$existingAllocations = $this->readAllocations($veeqoOrder);
 			$sellableIdByLineItemId = $this->resolveSellableIds($order, $veeqoOrder);
 
+			// Read the version before the shipments, so an edit made while this push runs stays newer than what it records
+			$craftSplitVersion = (int) (new Query())
+				->select(['craftSplitVersion'])
+				->from(Table::ORDER_PUSHES)
+				->where([
+					'id' => $orderPush->id,
+				])
+				->scalar();
 			$shipments = $this->openShipments((int) $order->id);
 			$allocationIdByShipmentId = $this->allocationIdsForShipments($shipments, (int) $integration->id);
 
@@ -98,6 +129,7 @@ class AllocationSync extends Component
 		}
 
 		$orderPush->dateAllocationsSynced = Db::prepareDateForDb(new DateTime());
+		$orderPush->syncedSplitVersion = $craftSplitVersion;
 		$orderPush->save(false);
 	}
 

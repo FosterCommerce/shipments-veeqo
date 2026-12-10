@@ -1,12 +1,12 @@
 # Working with Veeqo day to day
 
-What the Veeqo connection does once it is set up, and what to do when something looks wrong. Audience: store admins and CS leads running fulfillment.
+What the Veeqo connection does once it is set up, and what to do when something looks wrong.
 
 This page assumes the integration is already configured. See [Installation](../installation.md) if it is not.
 
 ## How an order reaches Veeqo
 
-An order goes to Veeqo once, as one Veeqo order. It is sent when a shipment on that order reaches the status set in **Auto-push to Veeqo at status**, or when you press **Push to Veeqo** on a shipment yourself.
+An order goes to Veeqo once, as one Veeqo order. It is sent when a shipment on that order reaches the status set in **Auto-push to Veeqo at status**, or when you click **Push** under the Veeqo integration in the shipment page's sidebar.
 
 Only the first push creates the order. Pressing the button again on that order sends its current split instead, so there is no way to create the same order twice by clicking twice.
 
@@ -16,9 +16,11 @@ The plugin sends only the line items a shipment can hold. It leaves out a line i
 
 ### Adding items after the order is in Veeqo
 
-After you add a line item or raise a quantity on an order that's already in Veeqo, put the new units on a shipment. To keep them in the same parcel, raise their quantity on an existing shipment's **Line items** tab, which lists the order's unallocated line items. To send them as a separate parcel, stage a new shipment from the order's Shipments tab. The plugin adds the units to the Veeqo order and updates its parcels. The plugin sends a change on the **Line items** tab when you save it. A new shipment is sent when it reaches **Auto-push to Veeqo at status**, or when you press **Push to Veeqo**.
+After you add a line item or raise a quantity on an order that's already in Veeqo, put the new units on a shipment. To keep a raised quantity in the same parcel, raise it on that shipment's page and save. For a new line item, click **Create shipments** on the order's Shipments tab and pick the parcel's shipment in **Shipment**, or **New shipment** for a separate parcel. Veeqo ships each shipment as its own parcel. The plugin adds the units to the Veeqo order and updates its parcels. Saving the shipment sends a quantity change. A new shipment is sent when it reaches **Auto-push to Veeqo at status**, or when you click **Push** under the Veeqo integration in the shipment page's sidebar.
 
 The plugin doesn't add items to an order Veeqo has shipped or cancelled. The shipment shows "Veeqo has shipped this order." or "This order is cancelled in Veeqo." Create a new order in Veeqo for the added items.
+
+If the added items won't ship through Veeqo, click **Ignore items** on the order's Shipments tab. The plugin leaves ignored units off the Veeqo order, so the push no longer fails with “Veeqo has shipped this order.” Units already on the Veeqo order stay there.
 
 Craft's quantities decide what the Veeqo order holds. If you remove an item or lower a quantity in Veeqo but not in Craft, the plugin adds it back the next time a shipment on the order changes in Craft.
 
@@ -33,13 +35,13 @@ Craft shows one shipment per allocation. A scheduled job asks Veeqo what changed
 - A new parcel in Veeqo appears as a new shipment in Craft.
 - A parcel Veeqo resized changes the quantities on its Craft shipment.
 - A parcel Veeqo dropped removes its Craft shipment, unless that shipment has already shipped, in which case it stays as a record of what went out.
-- Once a parcel ships, its Craft shipment turns **Shipped** and fills in the carrier, tracking number, and tracking link.
+- Once a parcel ships, its Craft shipment turns **Shipped** and fills in the carrier, tracking number, and tracking link. The shipment page shows the parcel's ship time and its weight in ounces. It also shows the label cost when Veeqo bought the label, and the label file when Shipments has a document volume.
 
 Nothing appears instantly. Updates arrive the next time the scheduled job runs, typically within ten to fifteen minutes.
 
 ### Changing the split from Craft
 
-You can also change the split from the order's Shipments tab. Move line items between shipments, change a quantity, add a shipment, or delete one. Veeqo's parcels update within a minute or so. A new shipment is sent when it reaches **Auto-push to Veeqo at status**, or with the next change on the order.
+You can also change the split from Craft. Lower or raise a quantity on a shipment's page, create a shipment through **Create shipments** on the order's Shipments tab, or delete one. To move an item to another parcel, lower it on its shipment and create a new shipment for it. Veeqo's parcels update within a minute or so. A new shipment is sent when it reaches **Auto-push to Veeqo at status**, or with the next change on the order.
 
 Whichever side changed the split last is the one that stands. A poll leaves your Craft edits alone until they have reached Veeqo, and once they have, later changes made in Veeqo come back to Craft as usual.
 
@@ -92,13 +94,13 @@ A failed push leaves its reason on the shipment, in the sidebar under **Integrat
 | This order has no email address | Add an email to the order; Veeqo requires one |
 | This order has no line items to send | Check that at least one line item requires shipping and isn't excluded by the Shipments plugin's **Product types to ignore** or **Line item statuses to ignore** |
 | An item couldn't be synced to Veeqo, check that its variant has a SKU | Give the product variant a SKU in Craft, then push again |
-| Another push for this order is already running | Wait a moment and try again |
+| Another push for this order is already running | No action. The push retries on its own |
 | Veeqo has shipped this order, or This order is cancelled in Veeqo | Create a new order in Veeqo for the added items |
 | A line item on the Veeqo order is missing its ID, product, quantity, or price | Add the items in Veeqo |
 
 Anything else, including a message quoting a Veeqo error, is worth passing to a developer along with the order number.
 
-Some failures retry on their own. If Veeqo was busy or briefly unavailable, the job tries again shortly and the message clears when it succeeds.
+Some failures retry on their own, up to five attempts. If Veeqo was busy or briefly unavailable, the job tries again shortly and the message clears when it succeeds.
 
 ## When nothing comes back from Veeqo
 
@@ -106,6 +108,6 @@ If an order shipped in Veeqo but Craft still shows it open, check in this order:
 
 1. **Does Veeqo show the order as shipped?** Craft marks a shipment shipped when its parcel has a tracking number, or when Veeqo reports the whole order as shipped.
 2. **Do the Craft shipments still show as open?** Craft only asks Veeqo about orders holding a shipment at **New**, **In progress**, or **On hold**. Once every shipment on an order reaches **Fulfilled**, **Shipped**, or **Cancelled**, that order stops being checked. Setting one of those statuses by hand has the same effect.
-3. **Was it raised in Veeqo rather than Craft?** Craft only recognises orders whose Veeqo number matches a Craft order reference.
+3. **Was it raised in Veeqo rather than Craft?** Craft only recognizes orders whose Veeqo number matches a Craft order reference.
 
 If all three look right, ask a developer to check the plugin log.

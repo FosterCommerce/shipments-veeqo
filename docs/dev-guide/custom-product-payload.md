@@ -1,6 +1,6 @@
 # Customize the Veeqo product payload
 
-How to change the product and sellable data sent to Veeqo before it leaves Craft. Audience: developers working from a site module or companion plugin.
+How to change the product and sellable data sent to Veeqo before it leaves Craft.
 
 ## The contract
 

@@ -113,6 +113,11 @@ class OrderSync extends Component
 		$craftQtyBySellableId = [];
 		$pricePerUnitBySellableId = [];
 		foreach (ShippedLineItems::forOrder($order) as $lineItem) {
+			$targetQty = ShippedLineItems::targetQty($lineItem, $order);
+			if ($targetQty === 0) {
+				continue;
+			}
+
 			$sellableId = $this->existingSellableId($lineItem, $sellableIdsBySku);
 			// Refuse before syncing a product, since a closed order can't take the item
 			if ($sellableId === null && $closedOrderMessageKey !== null) {
@@ -122,7 +127,7 @@ class OrderSync extends Component
 			$sellableId ??= $lineItem->purchasableId === null
 				? $this->resolveCustomSellableId($lineItem, $provider)
 				: $this->resolvePurchasableSellableId($lineItem, $provider);
-			$craftQtyBySellableId[$sellableId] = ($craftQtyBySellableId[$sellableId] ?? 0) + $lineItem->qty;
+			$craftQtyBySellableId[$sellableId] = ($craftQtyBySellableId[$sellableId] ?? 0) + $targetQty;
 			$pricePerUnitBySellableId[$sellableId] ??= VeeqoPrice::decimal((float) $lineItem->salePrice, $currencyCode);
 		}
 
@@ -408,13 +413,18 @@ class OrderSync extends Component
 		$attributes = [];
 		// Send only shipped line items, since each line sent reserves Veeqo stock
 		foreach (ShippedLineItems::forOrder($order) as $lineItem) {
+			$targetQty = ShippedLineItems::targetQty($lineItem, $order);
+			if ($targetQty === 0) {
+				continue;
+			}
+
 			$sellableId = $lineItem->purchasableId === null
 				? $this->resolveCustomSellableId($lineItem, $provider)
 				: $this->resolvePurchasableSellableId($lineItem, $provider);
 
 			$attributes[] = [
 				'sellable_id' => $sellableId,
-				'quantity' => $lineItem->qty,
+				'quantity' => $targetQty,
 				'price_per_unit' => VeeqoPrice::decimal((float) $lineItem->salePrice, $currencyCode),
 			];
 		}
