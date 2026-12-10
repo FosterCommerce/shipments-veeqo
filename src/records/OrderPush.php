@@ -16,6 +16,8 @@ use fostercommerce\shipments\veeqo\db\Table;
  * @property string $veeqoOrderNumber
  * @property ?int $veeqoOrderId
  * @property ?string $dateAllocationsSynced
+ * @property int $craftSplitVersion
+ * @property int $syncedSplitVersion
  * @property string $dateCreated
  * @property string $dateUpdated
  * @property string $uid

@@ -6,7 +6,7 @@ A Veeqo provider for the Foster Commerce Shipments plugin, plus product sync bet
 
 - Craft CMS `^5.0`
 - Craft Commerce `^5.3`
-- Foster Commerce Shipments `dev-main` (installed and enabled first)
+- Foster Commerce Shipments with `Shipments::withOrderLock()` and `Deliveries::recordReported()` (installed and enabled first)
 - PHP `^8.2`
 - A running Craft queue worker (product syncs and shipment pushes run as queued jobs)
 - A Veeqo account with API access
@@ -66,7 +66,7 @@ Veeqo is a provider on the Shipments plugin, configured per integration.
 
 Save. The integration's connection check validates the API key against `/current_company`.
 
-From here the Shipments plugin drives the lifecycle: shipments push to Veeqo from the **Push to Veeqo** button on a shipment, or from a queue job you trigger on status change. Each pushed order is created with a recorded payment, so it lands at Veeqo's `awaiting_fulfillment` status (ready to ship) rather than `awaiting_payment`.
+From here the Shipments plugin drives the lifecycle: shipments push to Veeqo from **Push** under the Veeqo integration in the shipment page's sidebar, or from a queue job you trigger on status change. Each pushed order is created with a recorded payment, so it lands at Veeqo's `awaiting_fulfillment` status (ready to ship) rather than `awaiting_payment`.
 
 ## Console commands
 
@@ -100,7 +100,7 @@ Pushing an order that contains one of these products creates a product for it ag
 ./craft shipments-veeqo/products/classify
 ```
 
-Re-checks which Veeqo products were built for a sales channel, so the sync knows which ones it may rename. Run it when products have been listed on or removed from a channel since the plugin was installed. Safe to re-run; a product already recognised as the plugin's stays that way.
+Re-checks which Veeqo products were built for a sales channel, so the sync knows which ones it may rename. Run it when products have been listed on or removed from a channel since the plugin was installed. Safe to re-run; a product already recognized as the plugin's stays that way.
 
 ```sh
 ./craft shipments-veeqo/sync/pull
@@ -159,13 +159,13 @@ Editing an order's shipments in Craft sends the new split to Veeqo, adding, resi
 
 To test that a Veeqo shipment is captured in Craft:
 
-1. Push an order to Veeqo (the **Push to Veeqo** button on a shipment).
+1. Push an order to Veeqo (**Push** under the Veeqo integration in the shipment page's sidebar).
 2. In Veeqo, ship that order and enter a **carrier and tracking number**.
 3. Run the poll:
    ```sh
    ./craft shipments-veeqo/sync/pull
    ```
-4. Open the order's Shipments tab in Craft and confirm there is one shipment per Veeqo allocation, each **Shipped** with its own tracking number, URL, and carrier, and that the **Status history** tab shows the transition with the integration as the source.
+4. Open the order's Shipments tab in Craft and confirm there is one shipment per Veeqo allocation, each **Shipped** with its own tracking number, URL, and carrier, and that the shipment's **History** tab shows the transition with the integration as the source.
 
 If nothing changes, check the usual causes: every Craft shipment on the order already sits at a terminal status, so the order is no longer polled, or its number does not resolve to a Craft order reference (a wrong or missing **Order reference prefix**, or an order raised directly in Veeqo).
 
@@ -192,14 +192,16 @@ All Veeqo communication logs to its own file, `storage/logs/shipments-veeqo-<dat
 | An allocation that could not be mirrored (the shipment save failed) | Error |
 | A shipment whose allocation is gone but which has already progressed past **New**, so it is kept | Warning |
 | A push skipped because the order was already pushed | Info |
+| An order being edited in Craft, so its split is checked on the next poll | Info |
+| A parcel that couldn't be recorded on its shipment | Error |
+| A label file that couldn't be downloaded | Warning |
 
 A Veeqo order whose number does not resolve to a Craft order is skipped silently, since every store has orders that did not come from Craft.
 
-Push failures are also stored on the shipment itself (the last attempt error on its Details tab) and surface as failed jobs in the queue.
+Push failures are also stored on the shipment itself (the last attempt error in the shipment page's sidebar) and surface as failed jobs in the queue.
 
 ## Known limitations
 
-- The order push and shipped-order poll follow Veeqo's documented model but have not been verified against a live account. Test against a real Veeqo account before relying on them.
 - The product payload's nested `sellables_attributes` shape is inferred from Veeqo's Rails nested-attributes pattern.
 - Stock quantities are not sent with sellable writes; Veeqo tracks stock in per-warehouse `stock_entries`.
 - Product dimensions (length, width, height) are not sent. Veeqo's API exposes `width`, `height`, and `depth` on read but does not accept them on product create or update, so dimensions must be set in Veeqo directly or via its CSV product import. Weight is sent, converted to grams from the store's configured weight unit.

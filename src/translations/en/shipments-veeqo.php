@@ -29,7 +29,7 @@ return [
 	'queue.pushingAllocations' => 'Sending order {id} shipments to Veeqo',
 	'job.syncProduct' => 'Syncing product {id} to Veeqo',
 
-	// Push failures, shown on the shipment's Details tab in the control panel
+	// Push failures, shown in the shipment page's sidebar in the control panel
 	'error.push.orderShipped' => 'Veeqo has shipped this order. Create a new order in Veeqo for the added items.',
 	'error.push.orderCancelled' => 'This order is cancelled in Veeqo. Create a new order in Veeqo for the added items.',
 	'error.push.unreadableLineItem' => 'The plugin didn’t send the added items, because a line item on the Veeqo order is missing its ID, product, quantity, or price. Add the items in Veeqo.',

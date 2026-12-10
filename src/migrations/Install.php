@@ -48,6 +48,8 @@ class Install extends Migration
 			'veeqoOrderNumber' => $this->string()->notNull(),
 			'veeqoOrderId' => $this->bigInteger(),
 			'dateAllocationsSynced' => $this->dateTime(),
+			'craftSplitVersion' => $this->integer()->notNull()->defaultValue(0),
+			'syncedSplitVersion' => $this->integer()->notNull()->defaultValue(0),
 			'dateCreated' => $this->dateTime()->notNull(),
 			'dateUpdated' => $this->dateTime()->notNull(),
 			'uid' => $this->uid(),

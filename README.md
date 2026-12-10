@@ -7,14 +7,14 @@ A **Veeqo provider** for the Foster Commerce Shipments plugin, plus product sync
 - Sends completed orders to Veeqo for your warehouse to pick and pack, from a button in the control panel or automatically at a status you choose.
 - Brings carrier and tracking details back into Craft on a schedule, so customers and staff see them without anyone retyping them.
 - Follows Veeqo when it splits an order across warehouses or ships it in stages, showing one Craft shipment per parcel with its own tracking.
-- Keeps your Veeqo catalogue in step with Commerce, creating or updating a Veeqo product whenever you save one in Craft.
+- Keeps your Veeqo catalog in step with Commerce, creating or updating a Veeqo product whenever you save one in Craft.
 - Lets Veeqo drive stock levels in Commerce, so the two never disagree about what is available to sell.
 
 ## Requirements
 
 - Craft CMS `^5.0`
 - Craft Commerce `^5.3`
-- [Foster Commerce Shipments](https://github.com/fostercommerce/shipments) `dev-main`
+- [Foster Commerce Shipments](https://github.com/fostercommerce/shipments) with `Shipments::withOrderLock()` and `Deliveries::recordReported()`
 - PHP `^8.2`
 - A Veeqo account and API key
 

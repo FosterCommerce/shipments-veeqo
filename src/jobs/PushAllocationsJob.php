@@ -7,17 +7,32 @@ namespace fostercommerce\shipments\veeqo\jobs;
 use Craft;
 use craft\commerce\elements\Order;
 use craft\queue\BaseJob;
+use fostercommerce\shipments\errors\IntegrationException;
 use fostercommerce\shipments\errors\PermanentIntegrationException;
 use fostercommerce\shipments\veeqo\Plugin;
 use fostercommerce\shipments\veeqo\providers\VeeqoProvider;
 use RuntimeException;
+use yii\queue\RetryableJobInterface;
 
 /**
  * Pushes one Craft order's shipment split onto its Veeqo order's allocations.
  */
-class PushAllocationsJob extends BaseJob
+class PushAllocationsJob extends BaseJob implements RetryableJobInterface
 {
 	public ?int $orderId = null;
+
+	public function getTtr(): int
+	{
+		return 300;
+	}
+
+	/**
+	 * Retries a temporary failure, such as the provider being busy or another push for the order running.
+	 */
+	public function canRetry($attempt, $error): bool
+	{
+		return $attempt < 5 && $error instanceof IntegrationException;
+	}
 
 	public function execute($queue): void
 	{

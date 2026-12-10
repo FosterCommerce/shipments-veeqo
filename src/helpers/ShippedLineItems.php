@@ -38,4 +38,16 @@ final class ShippedLineItems
 
 		return $lineItems;
 	}
+
+	/**
+	 * Units of the line item for Veeqo to hold: the ordered quantity less what staff ignored, which never goes to Veeqo.
+	 */
+	public static function targetQty(LineItem $lineItem, Order $order): int
+	{
+		/** @var ShipmentsPlugin $shipments */
+		$shipments = ShipmentsPlugin::getInstance();
+		$ignoredQtys = $shipments->trackedOrders->ignoredQtysFor((int) $order->id);
+
+		return max(0, $lineItem->qty - ($ignoredQtys[$lineItem->id] ?? 0));
+	}
 }

@@ -9,11 +9,13 @@
 - The provider's channel id now supports environment variables, so each environment can push to its own Veeqo channel from shared project config.
 - `shipments-veeqo/products/classify` re-checks which Veeqo products were built for a sales channel, for a site whose catalog changed since the plugin was installed.
 - `shipments-veeqo/products/prune-ignored` deletes Veeqo products built from Craft product types the Shipments plugin now ignores, after confirming what it will remove.
+- Shipments now show the Veeqo parcel's ship time, weight, label cost and label file.
 
 ### Changed
 
 - Product sync no longer sends a product to Veeqo when its type is in the Shipments plugin's “Product types to ignore” setting.
 - Orders sent to Veeqo no longer include line items that don't require shipping, line items the Shipments plugin ignores, or line items given zero units by `ShipmentLineItems::EVENT_RESOLVE_SHIPPABLE_UNITS`.
+- Orders sent to Veeqo no longer include units staff ignored on the order's Shipments tab.
 
 ### Fixed
 
@@ -28,6 +30,9 @@
 - Fixed a bug where deleting one of an order's shipments asked Veeqo to cancel the whole order.
 - Fixed a bug where “Push to Veeqo” did nothing on an order already sent to Veeqo.
 - Fixed a bug where every order containing the same custom line item added another product to Veeqo.
+- Fixed a bug where a Craft change made in the same second as a poll could be replaced by Veeqo's split.
+- Fixed a bug where a restored shipment was moved back to the trash by the next poll.
+- Fixed an issue where a push that hit another running push didn't retry.
 - Fixed an issue where an order could stop syncing to Veeqo after a connection failure during its push.
 - Fixed a bug where an order shipped in Veeqo a day or more after it was raised was never picked up by the poll.
 - Fixed a bug where an order cancelled in Veeqo left its Craft shipments open.

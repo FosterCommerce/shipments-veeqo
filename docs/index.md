@@ -14,4 +14,4 @@ A Veeqo provider for the Foster Commerce Shipments plugin, plus product sync bet
 **Building on top of the plugin?**
 
 - [Custom product payloads](./dev-guide/custom-product-payload.md), mutate the product data sent to Veeqo before it leaves Craft
-- [Allocation reconciliation](./roadmap.md), how Craft shipments and Veeqo allocations are kept in step in both directions
+- [Allocation reconciliation](./dev-guide/allocation-reconciliation.md), how Craft shipments and Veeqo allocations stay matched in both directions
